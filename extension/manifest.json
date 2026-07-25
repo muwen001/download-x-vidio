@@ -1,0 +1,50 @@
+{
+  "manifest_version": 3,
+  "name": "Download X Video",
+  "version": "0.3.0",
+  "description": "One-click download of X (Twitter) videos via yt-dlp (native messaging host).",
+  "permissions": [
+    "nativeMessaging",
+    "storage",
+    "tabs",
+    "activeTab",
+    "cookies"
+  ],
+  "host_permissions": [
+    "*://*.x.com/*",
+    "*://*.twitter.com/*"
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Download X Video",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.x.com/*",
+        "*://*.twitter.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "css": [
+        "content.css"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnzszuxLZE0PQzSCb/CbLzMUGN96CqBU/8RuH6maN90y/l5kYoknleIrJMWq0jwZZxA6N0c0i8vl7jBlLBNFyyLEa6PRLYpvEtf/zuhkbMT8+FyhL2fGjVXnfN3hZiJ7YPF26fK0Iwf/Yq3fwy566p9yJcp8v68Rdpu+c2OrUxXrXFLoAXcquQ/lhHLeNlaGwgCsSqJAEjPI+XmZHEaEowmBs3AQ/+eQXm3UkpgTAxNPflG9vDyDx6kS80mJxfDZSEayf81qny3MfNNlLVXx1pqI3ARI4cynJQDhKCtn1vzVanv+u2bpPDqStoN0nR4ZT/Ek7a/gAxE6eCAcjDDC4nQIDAQAB"
+}

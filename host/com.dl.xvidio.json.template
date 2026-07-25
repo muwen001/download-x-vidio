@@ -1,0 +1,7 @@
+{
+  "name": "com.dl.xvidio",
+  "description": "download-x-vidio native host (runs yt-dlp)",
+  "path": "/ABSOLUTE/PATH/TO/host/run_host.sh",
+  "type": "stdio",
+  "allowed_origins": ["chrome-extension://PASTE-EXTENSION-ID-HERE/"]
+}

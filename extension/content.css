@@ -1,0 +1,71 @@
+/* Progress toast (single floating card, bottom-right, small) */
+#dxv-toast {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 2147483647;
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: #e7e9ea;
+  background: rgba(22, 24, 28, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  padding: 10px 12px;
+  max-width: 320px;
+  word-break: break-word;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+#dxv-toast[hidden] { display: none; }
+#dxv-toast small { color: #71767b; font-size: 11px; }
+#dxv-toast .dxv-reveal {
+  margin-left: 8px;
+  padding: 2px 8px;
+  background: #1d9bf0;
+  color: #fff;
+  border: 0;
+  border-radius: 6px;
+  font-size: 11px;
+  cursor: pointer;
+}
+#dxv-toast .dxv-reveal:hover { background: #1a8cd8; }
+
+/* Per-tweet download button injected into the action bar.
+   Styled to sit next to X's reply/retweet/like/share buttons. */
+.dxv-tweet-btn-wrap {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+}
+.dxv-tweet-btn {
+  width: 34.75px;          /* match X's action button hit-box */
+  height: 34.75px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  color: #71767b;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: color 0.15s, background 0.15s;
+}
+.dxv-tweet-btn:hover {
+  color: #1d9bf0;
+  background: rgba(29, 155, 240, 0.1);
+}
+.dxv-tweet-btn.dxv-busy {
+  color: #1d9bf0;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(29, 155, 240, 0.1);
+  cursor: default;
+}
+.dxv-tweet-btn.dxv-done {
+  color: #00ba7c;
+  background: rgba(0, 186, 124, 0.1);
+}
+.dxv-tweet-btn.dxv-error {
+  color: #f4212e;
+  background: rgba(244, 33, 46, 0.1);
+}

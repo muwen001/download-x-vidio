@@ -1,0 +1,48 @@
+:root { color-scheme: light dark; }
+* { box-sizing: border-box; }
+body {
+  width: 320px;
+  margin: 0;
+  padding: 14px;
+  font: 13px/1.45 system-ui, -apple-system, Segoe UI, sans-serif;
+  background: Canvas;
+  color: CanvasText;
+}
+h1 { font-size: 15px; margin: 0 0 8px; }
+#state { margin-bottom: 8px; font-weight: 600; }
+#download {
+  width: 100%;
+  padding: 10px;
+  border: 0;
+  border-radius: 8px;
+  background: #1d9bf0;
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}
+#download:hover:not(:disabled) { background: #1a8cd8; }
+#download:disabled { opacity: 0.5; cursor: default; }
+#progress {
+  margin-top: 8px;
+  height: 8px;
+  background: rgba(127, 127, 127, 0.25);
+  border-radius: 999px;
+  overflow: hidden;
+}
+#progress[hidden] { display: none; }
+#bar {
+  height: 100%;
+  width: 0%;
+  background: #1d9bf0;
+  transition: width 0.15s ease;
+}
+#detail { margin-top: 6px; word-break: break-word; }
+.muted { color: gray; }
+.small { font-size: 11px; margin-top: 10px; }
+details { margin-top: 12px; border-top: 1px solid rgba(127, 127, 127, 0.3); padding-top: 10px; }
+summary { cursor: pointer; margin-bottom: 8px; }
+label { display: block; margin: 6px 0; }
+label.row { display: flex; align-items: center; gap: 6px; }
+input[type="text"], input:not([type]), input[type="search"], select { width: 100%; padding: 5px; border-radius: 5px; border: 1px solid rgba(127, 127, 127, 0.5); background: Field; color: FieldText; }
+input[type="checkbox"] { margin: 0; }
+.primary { margin-top: 8px; }

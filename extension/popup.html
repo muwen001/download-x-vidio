@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Download X Video</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <h1>Download X Video</h1>
+    <div id="state">Checking…</div>
+    <div id="actions" hidden>
+      <button id="download" disabled>⬇ Download this video</button>
+      <button id="reveal" hidden>Show in Finder</button>
+    </div>
+    <div id="progress" hidden><div id="bar"></div></div>
+    <div id="detail" class="muted"></div>
+
+    <details>
+      <summary>Settings</summary>
+      <label>Output folder <input id="outdir" placeholder="~/Downloads/x-videos" /></label>
+      <label>Filename template (no extension) <input id="template" placeholder="%(uploader)s_%(id)s" /></label>
+      <label class="row"><input type="checkbox" id="session" /> Use browser session (auto-extract x.com cookies)</label>
+      <label class="row"><input type="checkbox" id="infojson" /> Save .info.json metadata</label>
+      <label>Format selection <input id="format" placeholder="bv*+ba/b" /></label>
+      <label>Merge format
+        <select id="mergeFormat"><option>mp4</option><option>mkv</option></select>
+      </label>
+      <button id="save" class="primary">Save settings</button>
+    </details>
+    <p class="muted small">
+      Backend: <code>yt-dlp</code> via native host. First run requires
+      <code>host/install_host.sh</code>. Extension ID is now fixed by the
+      <code>key</code> field, so you only install the host once.
+    </p>
+    <script src="popup.js"></script>
+  </body>
+</html>
