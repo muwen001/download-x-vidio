@@ -157,6 +157,8 @@ def build_cmd(req, cookies_path=None):
     if not url:
         return None, rid, "No URL provided"
     outdir = os.path.expanduser(opt.get("outdir") or "~/Downloads/x-videos")
+    # Organise downloads into date-based sub-folders (YYYY-MM-DD).
+    outdir = os.path.join(outdir, time.strftime("%Y-%m-%d"))
     template = opt.get("template") or "%(uploader)s_%(id)s"
     try:
         os.makedirs(outdir, exist_ok=True)

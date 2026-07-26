@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-07-26
+
+### Added
+- **日期文件夹归档**: 下载视频自动按当天日期存放到子文件夹（`YYYY-MM-DD`），例如 `~/Downloads/x-videos/2026-07-26/`，每天的视频自动分开存放，方便管理
+
+### Changed
+- `manifest.json`: version 0.4.0 → 0.5.0
+- `host/run_host.py`: `build_cmd()` 中 `outdir` 追加 `time.strftime("%Y-%m-%d")` 日期子目录
+
 ## [0.4.0] - 2026-07-26
 
 ### Fixed
