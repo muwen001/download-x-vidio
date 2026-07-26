@@ -1,9 +1,9 @@
-# download-x-vidio
+# download-x-video
 
 A Chrome extension that adds a one-click **Download** button to X (Twitter) video tweets. The actual download is done by the locally-installed [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) through a small **native-messaging host**, so it handles HLS, muxing (via `ffmpeg`), format selection, login-gated videos (via your Chrome cookies), metadata, retries, and resume — the extension is just a thin UI + detection layer.
 
 ```
-download-x-vidio/
+download-x-video/
 ├── PLAN.md                 # design doc
 ├── README.md               # this file
 ├── build.sh                # lint + icons + zip + host selftest (one-shot pipeline)
@@ -18,7 +18,7 @@ download-x-vidio/
     ├── run_host.py         # the host logic
     ├── run_host.sh         # executable wrapper (referenced by the manifest)
     ├── install_host.sh     # one-time installer (needs your extension ID)
-    ├── com.dl.xvidio.json.template
+    ├── com.dl.xvideo.json.template
     └── test_host.sh        # selftest (mock yt-dlp, asserts) or real-url run
 ```
 
@@ -39,17 +39,17 @@ yt-dlp --version && ffmpeg -version | head -1
 1. **Load the extension**
    - Open `chrome://extensions`
    - Toggle **Developer mode** (top-right)
-   - **Load unpacked** → select `download-x-vidio/extension/`
+   - **Load unpacked** → select `download-x-video/extension/`
    - Note the **32-character Extension ID** on the extension's card.
 
 2. **Install the native host** (lets the extension talk to `yt-dlp`):
 
    ```sh
-   cd download-x-vidio
+   cd download-x-video
    host/install_host.sh <paste-extension-id-here>
    ```
 
-   This writes `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.dl.xvidio.json`. (Re-run it if you move the project folder.)
+   This writes `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.dl.xvideo.json`. (Re-run it if you move the project folder.)
 
 3. **Verify the host without Chrome** (optional but recommended):
 

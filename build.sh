@@ -24,7 +24,7 @@ if [[ "$DO_LINT" == "1" ]]; then
   bold "==> Lint"
   bash -n host/*.sh        && green "  shell syntax ok"   || fail "shell syntax"
   python3 -m py_compile host/run_host.py && green "  py compile ok"  || fail "py compile"
-  for j in extension/manifest.json host/com.dl.xvidio.json.template; do
+  for j in extension/manifest.json host/com.dl.xvideo.json.template; do
     python3 -m json.tool "$j" >/dev/null && green "  json ok: $j" || fail "json: $j"
   done
   for f in extension/*.js; do

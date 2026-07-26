@@ -7,6 +7,19 @@
   let lastUrl = location.href;
   let lastHasVideo = null;
   let toast;
+  let toastTimer = null;  // auto-hide timer for done/error states
+
+  function clearToastTimer() {
+    if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+  }
+
+  function scheduleToastHide(delay) {
+    clearToastTimer();
+    toastTimer = setTimeout(() => {
+      if (toast) toast.hidden = true;
+      toastTimer = null;
+    }, delay);
+  }
 
   // ---- Toast (single floating card for progress / done / error) ----
   function ensureToast() {
@@ -20,7 +33,16 @@
   function setToast(html) {
     ensureToast();
     toast.hidden = false;
-    toast.innerHTML = html;
+    toast.innerHTML =
+      '<div class="dxv-toast-row">' +
+        '<span class="dxv-toast-msg">' + html + '</span>' +
+        '<button class="dxv-close" title="Dismiss" aria-label="Dismiss">×</button>' +
+      '</div>';
+  }
+
+  function hideToast() {
+    clearToastTimer();
+    if (toast) toast.hidden = true;
   }
 
   function shortPath(p) {
@@ -135,10 +157,16 @@
         }
       }
     }
-    // Update the toast.
+    // Update the toast. Auto-hide policy:
+    //   starting/downloading: never auto-hide (progress must stay visible)
+    //   done: hide after 8s (gives time to click "Show in Finder")
+    //   error: hide after 5s
+    //   ready/idle: hide immediately
     if (s.status === "starting") {
+      clearToastTimer();
       setToast("Starting…");
     } else if (s.status === "downloading") {
+      clearToastTimer();
       const retry = s.error ? ` <small>(${s.error})</small>` : "";
       setToast(
         `Downloading… ${Math.round(s.percent || 0)}% ` +
@@ -149,21 +177,29 @@
         `✓ Saved: ${shortPath(s.filepath)} ` +
           `<button class="dxv-reveal" data-path="${encodeURIComponent(s.filepath || "")}">Show in Finder</button>`
       );
+      scheduleToastHide(8000);
     } else if (s.status === "error") {
       setToast(`✗ ${s.error || "Download failed"}`);
+      scheduleToastHide(5000);
     } else if (["ready", "idle"].includes(s.status)) {
-      if (toast) toast.hidden = true;
+      hideToast();
     }
   }
 
-  // Handle Show-in-Finder clicks inside the toast (event delegation).
+  // Handle clicks inside the toast (event delegation):
+  //   - dxv-reveal: "Show in Finder" button -> fire REVEAL, then hide toast
+  //   - dxv-close:  dismiss button           -> just hide the toast
   document.addEventListener("click", (e) => {
     const t = e.target;
-    if (t && t.classList && t.classList.contains("dxv-reveal")) {
+    if (!t || !t.classList) return;
+    if (t.classList.contains("dxv-reveal")) {
       const path = decodeURIComponent(t.dataset.path || "");
       if (path) {
         chrome.runtime.sendMessage({ type: "REVEAL", filepath: path }).catch(() => {});
+        hideToast();  // user got their action, dismiss the toast
       }
+    } else if (t.classList.contains("dxv-close")) {
+      hideToast();
     }
   });
 

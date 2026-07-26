@@ -10,11 +10,11 @@
     <h1>Download X Video</h1>
     <div id="state">Checking…</div>
     <div id="actions" hidden>
-      <button id="download" disabled>⬇ Download this video</button>
-      <button id="reveal" hidden>Show in Finder</button>
+      <button id="download" class="btn-primary" disabled>⬇ Download</button>
+      <button id="reveal" class="btn-secondary" hidden>Finder</button>
     </div>
     <div id="progress" hidden><div id="bar"></div></div>
-    <div id="detail" class="muted"></div>
+    <div id="detail"></div>
 
     <details>
       <summary>Settings</summary>
@@ -26,12 +26,10 @@
       <label>Merge format
         <select id="mergeFormat"><option>mp4</option><option>mkv</option></select>
       </label>
-      <button id="save" class="primary">Save settings</button>
+      <button id="save" class="btn-save">Save settings</button>
     </details>
-    <p class="muted small">
-      Backend: <code>yt-dlp</code> via native host. First run requires
-      <code>host/install_host.sh</code>. Extension ID is now fixed by the
-      <code>key</code> field, so you only install the host once.
+    <p class="footer">
+      Backend: <code>yt-dlp</code> via native host. Run <code>host/install_host.sh &lt;id&gt;</code> once.
     </p>
     <script src="popup.js"></script>
   </body>

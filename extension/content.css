@@ -1,30 +1,52 @@
-/* Progress toast (single floating card, bottom-right, small) */
+/* Progress toast (single floating card, bottom-right) */
 #dxv-toast {
   position: fixed;
   right: 16px;
   bottom: 16px;
   z-index: 2147483647;
-  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
   color: #e7e9ea;
-  background: rgba(22, 24, 28, 0.94);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(22, 24, 28, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 12px;
-  padding: 10px 12px;
-  max-width: 320px;
+  padding: 12px 14px;
+  max-width: 300px;
   word-break: break-word;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 #dxv-toast[hidden] { display: none; }
-#dxv-toast small { color: #71767b; font-size: 11px; }
+
+#dxv-toast .dxv-toast-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+#dxv-toast .dxv-toast-msg { flex: 1; }
+#dxv-toast .dxv-close {
+  background: none;
+  border: 0;
+  color: #71767b;
+  font-size: 18px;
+  cursor: pointer;
+  padding: 0 4px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+#dxv-toast .dxv-close:hover { color: #e7e9ea; }
+#dxv-toast small { color: #71767b; font-size: 12px; }
 #dxv-toast .dxv-reveal {
-  margin-left: 8px;
-  padding: 2px 8px;
+  margin-top: 4px;
+  padding: 6px 10px;
   background: #1d9bf0;
   color: #fff;
   border: 0;
   border-radius: 6px;
-  font-size: 11px;
+  font-size: 12px;
   cursor: pointer;
+  align-self: flex-start;
 }
 #dxv-toast .dxv-reveal:hover { background: #1a8cd8; }
 
@@ -36,8 +58,8 @@
   margin-left: 8px;
 }
 .dxv-tweet-btn {
-  width: 34.75px;          /* match X's action button hit-box */
-  height: 34.75px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
   border: 0;
   background: transparent;
@@ -56,16 +78,16 @@
 }
 .dxv-tweet-btn.dxv-busy {
   color: #1d9bf0;
-  font-size: 11px;
-  font-weight: 600;
-  background: rgba(29, 155, 240, 0.1);
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(29, 155, 240, 0.12);
   cursor: default;
 }
 .dxv-tweet-btn.dxv-done {
   color: #00ba7c;
-  background: rgba(0, 186, 124, 0.1);
+  background: rgba(0, 186, 124, 0.12);
 }
 .dxv-tweet-btn.dxv-error {
   color: #f4212e;
-  background: rgba(244, 33, 46, 0.1);
+  background: rgba(244, 33, 46, 0.12);
 }

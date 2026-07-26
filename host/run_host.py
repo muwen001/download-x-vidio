@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Native messaging host for download-x-vidio.
+"""Native messaging host for download-x-video.
 
 Chrome launches this via stdin/stdout using the native-messaging protocol:
 each message is a 4-byte little-endian unsigned int length followed by UTF-8

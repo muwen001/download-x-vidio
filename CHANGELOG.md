@@ -4,6 +4,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-07-26
+
+### Fixed
+- **项目名修正**: `download-x-vidio` → `download-x-video`（“vidio” 拼写错误）。同步更新全部代码与文档：native messaging host name `com.dl.xvidio` → `com.dl.xvideo`、模板文件 `host/com.dl.xvidio.json.template` → `host/com.dl.xvideo.json.template`、git remote URL、`build.sh` lint 路径、README/PLAN 描述
+- **升级遗留 manifest 清理**: `install_host.sh` 安装新 `com.dl.xvideo.json` 时自动删除上一版本遗留的 `com.dl.xvidio.json`，避免 Chrome 加载到 stale host 报 “Cannot connect to native host”
+
+### Changed
+- `manifest.json`: version 0.3.0 → 0.4.0
+- `extension/background.js`: `HOST_NAME` = `com.dl.xvideo`；cookies 文件注释 `download-x-vidio` → `download-x-video`
+- `host/install_host.sh`: `HOST_NAME` = `com.dl.xvideo`；新增旧 manifest 自动清理
+- `host/run_host.py`: 模块 docstring 项目名同步
+
 ## [0.3.0] - 2026-07-25
 
 ### Added

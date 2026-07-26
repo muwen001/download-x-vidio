@@ -1,4 +1,4 @@
-# PLAN — download-x-vidio (Chrome extension for downloading X/Twitter videos)
+# PLAN — download-x-video (Chrome extension for downloading X/Twitter videos)
 
 > Status: **Approved (defaults accepted)** — implementing.
 
@@ -35,13 +35,13 @@ Native messaging protocol (4-byte LE length-prefixed UTF-8 JSON):
 ### `host/` — native messaging host (the download engine)
 - `host/run_host.py` — reads one request, expands `~` in outdir, builds the `yt-dlp` command (`--newline --no-colors --no-playlist -o <outtmpl> -f <fmt> --merge-output-format <fmt> --print after_move:filepath`, optional `--write-info-json`, optional `--cookies-from-browser chrome`), runs it as a subprocess, parses `[download] N% of X at Y ETA Z` lines into progress messages, captures the printed final filepath, and emits `complete`/`error`.
 - `host/run_host.sh` — thin executable wrapper (`exec python3 run_host.py`); referenced by the host manifest so Chrome executes it on macOS.
-- `host/install_host.sh` — takes `<extension-id>` as arg, writes `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.dl.xvidio.json` with `path` = absolute `run_host.sh` and `allowed_origins` = `chrome-extension://<id>/`. Prints clear next-step instructions if no arg.
-- `host/com.dl.xvidio.json.template` — reference copy of the manifest shape.
+- `host/install_host.sh` — takes `<extension-id>` as arg, writes `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.dl.xvideo.json` with `path` = absolute `run_host.sh` and `allowed_origins` = `chrome-extension://<id>/`. Prints clear next-step instructions if no arg.
+- `host/com.dl.xvideo.json.template` — reference copy of the manifest shape.
 - `host/test_host.sh` — standalone protocol test: pipes a length-prefixed request to `run_host.py` and decodes the framed responses (used for backend verification without Chrome).
 
 ### `extension/` — the MV3 extension (UI + detection + port management)
 - `extension/manifest.json` — MV3; `permissions:["nativeMessaging","storage","tabs","activeActive"]`; `host_permissions` for `x.com`/`twitter.com`; service worker `background.js`; content script `content.js`+`content.css` on x.com/twitter.com; action popup.
-- `extension/background.js` — default settings on install; message router (`VIDEO_STATUS`, `GET_STATE`, `DOWNLOAD_START`, `GET_SETTINGS`, `SAVE_SETTINGS`); `startDownload()` opens `chrome.runtime.connectNative('com.dl.xvidio')`, posts the request, maps host messages → state (mirrored to `chrome.storage.session` per tab), updates badge, forwards `STATE` to content (via `chrome.tabs.sendMessage`) + popup (via `chrome.runtime.sendMessage`). Guards against `VIDEO_STATUS` clobbering an in-progress download.
+- `extension/background.js` — default settings on install; message router (`VIDEO_STATUS`, `GET_STATE`, `DOWNLOAD_START`, `GET_SETTINGS`, `SAVE_SETTINGS`); `startDownload()` opens `chrome.runtime.connectNative('com.dl.xvideo')`, posts the request, maps host messages → state (mirrored to `chrome.storage.session` per tab), updates badge, forwards `STATE` to content (via `chrome.tabs.sendMessage`) + popup (via `chrome.runtime.sendMessage`). Guards against `VIDEO_STATUS` clobbering an in-progress download.
 - `extension/content.js` — SPA-aware video detection (MutationObserver + URL-change shim + 1.5s poll); injects a fixed bottom-right floating "⬇ Download" button + progress toast; reports `VIDEO_STATUS`; on click sends `DOWNLOAD_START`; renders `STATE` updates into the toast.
 - `extension/content.css` — button + toast styling (high z-index, fixed position).
 - `extension/popup.html` / `popup.css` / `popup.js` — shows current tab state + Download button + live progress bar; settings form (outdir, template, use-Chrome-cookies, save .info.json, format, merge format) persisted to `chrome.storage.local`; polls + listens for `STATE`.
