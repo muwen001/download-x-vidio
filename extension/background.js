@@ -1,22 +1,54 @@
-// Service worker: settings defaults, native-messaging port management,
-// per-tab download state (source of truth), and routing to content/popup.
+// Service worker (MV3): pure-frontend X video downloader.
+import {
+  sanitize, pickBestMp4, findBestVideoUrl,
+  buildFilename, buildDownloadPath,
+} from "./core.js";
 
-const HOST_NAME = "com.dl.xvideo";
+//
+// v1.0.0 removed the native-messaging host + yt-dlp entirely. Downloads now
+// happen fully inside the browser:
+//   1. Auth:  chrome.cookies session (ct0 + cookie header) + X public Bearer
+//             token (extracted from the page's main.js bundle when possible,
+//             with a known public app token as fallback).
+//   2. Lookup: X v1.1 REST API statuses/show.json (primary) -> GraphQL
+//              TweetResultByRestId (fallback, several known query IDs).
+//   3. Download: chrome.downloads.download() on the best MP4 variant's CDN
+//              URL; progress from chrome.downloads.onChanged.
+//
+// No native host, no install step, no manifest, no restart required, and
+// moving the project folder can never break the host link again.
 
 const DEFAULTS = {
   outdir: "~/Downloads/x-videos",
-  template: "%(uploader)s_%(id)s", // no extension; host appends .%(ext)s
-  useBrowserSession: true,         // extract x.com cookies via chrome.cookies API
-  writeInfoJson: true,
-  format: "bv*+ba/b",
-  mergeFormat: "mp4",
+  template: "%(uploader)s_%(id)s", // no extension; .mp4 is appended
+  useBrowserSession: true,         // use x.com session cookies for API calls
+  writeInfoJson: true,             // save tweet JSON sidecar
 };
 
+// Public X app token (guest/app-level). Used as fallback when the page
+// bundle extraction fails; sufficient for public tweets.
+const PUBLIC_BEARER =
+  "AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA";
+
+// Known query IDs for GraphQL TweetResultByRestId (rotates; try in order).
+const GRAPHQL_QUERY_IDS = [
+  "Xl6aG9OyOoSCMOKCDSAOhA",
+  "0hWvDhmW8YQ-S_ib3azIrw",
+  "V3vfsYzNfqlCTAyjp1BLUA",
+  "DJS3BdhUhcaEpZ7B7irJDg",
+];
+
+const RETRYABLE_STATUS = new Set([429, 503]);
+
+function dxvLog(...args) {
+  try { console.log("[dxv]", ...args); } catch {}
+}
+
+// Per-tab download state (source of truth for content + popup).
 const BUSY = new Set(["starting", "downloading"]);
 
-// Maps tabId -> active native port. Used to ignore stale disconnects after a
-// newer download has replaced an in-flight one.
-const activePorts = new Map();
+// downloadId -> { tabId, requestId } so downloads.onChanged can route events.
+const activeDownloads = new Map();
 
 chrome.runtime.onInstalled.addListener(async () => {
   const { settings } = await chrome.storage.local.get("settings");
@@ -36,6 +68,7 @@ async function getTabState(tabId) {
       speed: "",
       eta: "",
       filepath: "",
+      downloadId: null,
       error: "",
     }
   );
@@ -46,9 +79,12 @@ async function setTabState(tabId, patch) {
   const cur = await getTabState(tabId);
   const state = Object.assign(cur, patch);
   await chrome.storage.session.set({ [key]: state });
-  // Notify content (per-tab) and popup (broadcast).
-  chrome.tabs.sendMessage(tabId, { type: "STATE", tabId, state }).catch(() => {});
-  chrome.runtime.sendMessage({ type: "STATE", tabId, state }).catch(() => {});
+  try {
+    chrome.tabs.sendMessage(tabId, { type: "STATE", tabId, state }).catch(() => {});
+  } catch {}
+  try {
+    chrome.runtime.sendMessage({ type: "STATE", tabId, state }).catch(() => {});
+  } catch {}
   return state;
 }
 
@@ -68,53 +104,356 @@ async function activeTabId() {
 }
 
 // ---------------------------------------------------------------------------
-// Cookies: read x.com / twitter.com session cookies (incl. httpOnly) via the
-// chrome.cookies API and serialize them to Netscape format for yt-dlp. This
-// replaces the brittle `--cookies-from-browser chrome` path, which fails when
-// Chrome is running (cookie DB locked / encrypted) and triggers Keychain
-// prompts. The extension already has `cookies` permission + host_permissions.
+// Auth: Bearer token + ct0 CSRF + session cookie header (via chrome.cookies).
 // ---------------------------------------------------------------------------
 
-async function collectXCookies() {
-  // Query by URL so we pick up both apex and subdomain cookies for each host.
-  // chrome.cookies.getAll can return httpOnly cookies (unlike document.cookie).
-  const urls = ["https://x.com/", "https://twitter.com/"];
-  const seen = new Set();
-  const all = [];
-  for (const url of urls) {
-    try {
-      const cs = await chrome.cookies.getAll({ url });
-      for (const c of cs) {
-        const key = `${c.domain}|${c.path}|${c.name}`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          all.push(c);
-        }
-      }
-    } catch {}
-  }
-  return all;
+let bearerToken = null;
+let bearerFetchedAt = 0;
+
+function getCookie(name) {
+  return new Promise((resolve) => {
+    chrome.cookies.get({ url: "https://x.com", name }, (c) => {
+      if (c) return resolve(c.value);
+      chrome.cookies.get({ url: "https://twitter.com", name }, (c2) => {
+        resolve(c2?.value || null);
+      });
+    });
+  });
 }
 
-function cookiesToNetscape(cookies) {
-  // yt-dlp expects "# Netscape HTTP Cookie File" or "# HTTP Cookie File" as
-  // the first line, then one tab-separated row per cookie:
-  //   domain  include_subdomains  path  secure  expiry  name  value
-  const lines = ["# Netscape HTTP Cookie File", "# Generated by download-x-video"];
-  for (const c of cookies) {
-    const domain = c.domain;
-    const flag = domain.startsWith(".") ? "TRUE" : "FALSE";
-    const path = c.path || "/";
-    const secure = c.secure ? "TRUE" : "FALSE";
-    // Session cookies (no expirationDate) -> expiry 0 so yt-dlp treats them
-    // as session-scoped and still sends them.
-    const expiry = c.expirationDate ? Math.floor(c.expirationDate) : 0;
-    const name = c.name || "";
-    const value = c.value || "";
-    lines.push([domain, flag, path, secure, String(expiry), name, value].join("\t"));
-  }
-  return lines.join("\n") + "\n";
+function getAllCookies() {
+  return new Promise((resolve) => {
+    chrome.cookies.getAll({ url: "https://x.com" }, (cookies) => {
+      const str = (cookies || []).map((c) => `${c.name}=${c.value}`).join("; ");
+      resolve(str);
+    });
+  });
 }
+
+// Extract the real Bearer token from the page's main bundle. Refreshed at
+// most once per hour; falls back to the public token if extraction fails.
+async function extractBearerToken(tabId) {
+  if (bearerToken && Date.now() - bearerFetchedAt < 60 * 60 * 1000) {
+    return bearerToken;
+  }
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () =>
+        Array.from(document.querySelectorAll("script[src]"))
+          .map((s) => s.src)
+          .filter((u) => u.includes(".js")),
+    });
+    const scriptUrls = results?.[0]?.result || [];
+    const mainUrl = scriptUrls.find((u) => /main\.[a-f0-9]+/.test(u));
+    if (mainUrl) {
+      const resp = await fetch(mainUrl);
+      const text = await resp.text();
+      const m =
+        text.match(/"Bearer (AAAAAAA[a-zA-Z0-9%_-]+)"/) ||
+        text.match(/Bearer (AAAAAAA[a-zA-Z0-9%_-]+)/);
+      if (m) bearerToken = m[1];
+    }
+  } catch (e) {
+    dxvLog("bearer extraction failed:", e?.message || e);
+  }
+  if (!bearerToken) bearerToken = PUBLIC_BEARER;
+  bearerFetchedAt = Date.now();
+  return bearerToken;
+}
+
+async function refreshAuth(tabId) {
+  const [bearer, ct0, cookieStr] = await Promise.all([
+    extractBearerToken(tabId),
+    getCookie("ct0"),
+    getAllCookies(),
+  ]);
+  return {
+    bearer,
+    ct0,
+    cookieStr,
+    headers: {
+      authorization: "Bearer " + bearer,
+      "x-csrf-token": ct0 || "",
+      "x-twitter-auth-type": "OAuth2Session",
+      "x-twitter-active-user": "yes",
+      "x-twitter-client-language": "en",
+      cookie: cookieStr,
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Video URL lookup: v1.1 REST API primary, GraphQL fallback.
+// ---------------------------------------------------------------------------
+
+async function fetchWithRetry(url, headers) {
+  let lastResp;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    lastResp = await fetch(url, { headers });
+    if (RETRYABLE_STATUS.has(lastResp.status)) {
+      const wait = (attempt + 1) * 2000;
+      dxvLog(`rate limited ${lastResp.status}, retry in ${wait / 1000}s`);
+      await new Promise((r) => setTimeout(r, wait));
+      continue;
+    }
+    break;
+  }
+  return lastResp;
+}
+
+async function getVideoUrlV1(tweetId, auth) {
+  const url =
+    `https://x.com/i/api/1.1/statuses/show.json?id=${tweetId}` +
+    `&tweet_mode=extended&include_entities=true`;
+  const resp = await fetchWithRetry(url, auth.headers);
+  if (resp.status === 403) {
+    return { ok: false, error: "Tweet is protected, deleted, or not accessible (403)" };
+  }
+  if (!resp.ok) {
+    return { ok: false, error: `X API error ${resp.status}` };
+  }
+  const json = await resp.json();
+  const media = json.extended_entities?.media || json.entities?.media || [];
+  for (const m of media) {
+    if (m.type === "video" || m.type === "animated_gif") {
+      const videoUrl = pickBestMp4(m.video_info?.variants);
+      if (videoUrl) {
+        return { ok: true, videoUrl, tweet: json };
+      }
+    }
+  }
+  // No MP4 variant: check whether the tweet has media at all for a clearer
+  // error, and fall through to GraphQL which may expose more variants.
+  return { ok: false, error: "No MP4 variant in v1.1 response", tweet: json };
+}
+
+// Logged-out fallback: X's public syndication API works for public tweets
+// without any cookies/Bearer (used by embedded-tweet widgets).
+async function getVideoUrlSyndication(tweetId) {
+  const url = `https://cdn.syndication.twimg.com/tweet-result?id=${tweetId}&lang=en&token=5`;
+  try {
+    const resp = await fetch(url);
+    if (!resp.ok) return { ok: false, error: `Syndication API error ${resp.status}` };
+    const json = await resp.json();
+    const media = json?.mediaDetails || [];
+    for (const m of media) {
+      if (m.type === "video" || m.type === "animated_gif") {
+        const videoUrl = pickBestMp4(m.video_info?.variants);
+        if (videoUrl) return { ok: true, videoUrl, tweet: json };
+      }
+    }
+    return { ok: false, error: "No MP4 variant in syndication response" };
+  } catch (e) {
+    return { ok: false, error: "Syndication API failed: " + (e?.message || e) };
+  }
+}
+
+async function getVideoUrlGraphql(tweetId, auth) {
+  const variables = encodeURIComponent(
+    JSON.stringify({
+      tweetId,
+      withCommunity: false,
+      includePromotedContent: false,
+      withVoice: false,
+    })
+  );
+  const features = encodeURIComponent(
+    JSON.stringify({
+      creator_subscriptions_tweet_preview_api_enabled: true,
+      responsive_web_graphql_exclude_directive_enabled: true,
+      verified_phone_label_enabled: false,
+      responsive_web_graphql_timeline_navigation_enabled: true,
+      responsive_web_graphql_skip_user_profile_image_extensions_enabled: false,
+      communities_web_enable_tweet_community_results_fetch: true,
+      c9s_tweet_anatomy_moderator_badge_enabled: true,
+      articles_preview_enabled: true,
+      responsive_web_edit_tweet_api_enabled: true,
+      graphql_is_translatable_rweb_tweet_is_translatable_enabled: true,
+      view_counts_everywhere_api_enabled: true,
+      longform_notetweets_consumption_enabled: true,
+      responsive_web_twitter_article_tweet_consumption_enabled: true,
+      tweet_awards_web_tipping_enabled: false,
+      creator_subscriptions_quote_tweet_preview_enabled: false,
+      freedom_of_speech_not_reach_fetch_enabled: true,
+      standardized_nudges_misinfo: true,
+      tweet_with_visibility_results_prefer_gql_limited_actions_policy_enabled: true,
+      rweb_video_timestamps_enabled: true,
+      longform_notetweets_rich_text_read_enabled: true,
+      longform_notetweets_inline_media_enabled: true,
+      rweb_tipjar_consumption_enabled: true,
+      responsive_web_enhance_cards_enabled: false,
+    })
+  );
+  for (const qid of GRAPHQL_QUERY_IDS) {
+    const url =
+      `https://x.com/i/api/graphql/${qid}/TweetResultByRestId` +
+      `?variables=${variables}&features=${features}`;
+    try {
+      const resp = await fetchWithRetry(url, auth.headers);
+      if (!resp.ok) continue;
+      const json = await resp.json();
+      const videoUrl = findBestVideoUrl(json);
+      if (videoUrl) return { ok: true, videoUrl, tweet: json };
+    } catch (e) {
+      dxvLog("graphql attempt failed:", qid, e?.message || e);
+    }
+  }
+  return { ok: false, error: "GraphQL fallback found no video" };
+}
+
+async function getVideoUrl(tweetId, auth) {
+  // 1. Logged-in v1.1 REST API (best metadata; needs session cookies).
+  if (auth.headers.cookie) {
+    const v1 = await getVideoUrlV1(tweetId, auth);
+    if (v1.ok) return v1;
+    dxvLog("v1.1 failed:", v1.error);
+  }
+  // 2. GraphQL fallback (also needs the session, but may expose variants
+  //    the v1.1 response omitted).
+  if (auth.headers.cookie) {
+    const gq = await getVideoUrlGraphql(tweetId, auth);
+    if (gq.ok) return gq;
+    dxvLog("graphql failed:", gq.error);
+  }
+  // 3. Logged-out syndication fallback (public tweets only, no auth needed).
+  const sy = await getVideoUrlSyndication(tweetId);
+  if (sy.ok) return sy;
+  return sy;
+}
+
+// ---------------------------------------------------------------------------
+// Filename + download helpers
+// ---------------------------------------------------------------------------
+
+// Translate the user's outdir into a chrome.downloads filename (relative to
+// the Downloads folder, or absolute when an absolute path was given).
+function downloadFile(url, filename, outdir) {
+  return new Promise((resolve) => {
+    chrome.downloads.download(
+      { url, filename: buildDownloadPath(outdir, filename), conflictAction: "uniquify" },
+      (downloadId) => {
+        if (chrome.runtime.lastError) {
+          resolve({ ok: false, error: chrome.runtime.lastError.message });
+        } else {
+          resolve({ ok: true, downloadId });
+        }
+      }
+    );
+  });
+}
+
+function saveInfoJson(tweet, filename, outdir) {
+  return new Promise((resolve) => {
+    try {
+      // data: URL avoids MV3 SW blob-lifetime issues with chrome.downloads.
+      const json = JSON.stringify(tweet, null, 2);
+      const b64 = btoa(unescape(encodeURIComponent(json))); // UTF-8 safe base64
+      const url = `data:application/json;charset=utf-8;base64,${b64}`;
+      chrome.downloads.download(
+        {
+          url,
+          filename: buildDownloadPath(outdir, filename.replace(/\.mp4$/, ".info.json")),
+          conflictAction: "uniquify",
+        },
+        () => {
+          if (chrome.runtime.lastError) resolve({ ok: false });
+          else resolve({ ok: true });
+        }
+      );
+    } catch {
+      resolve({ ok: false });
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Downloads progress routing (chrome.downloads.onChanged)
+// ---------------------------------------------------------------------------
+
+const speedWindow = new Map(); // downloadId -> [{t, bytes}]
+
+chrome.downloads.onChanged.addListener((delta) => {
+  const entry = activeDownloads.get(delta.id);
+  if (!entry) return;
+  const { tabId, requestId } = entry;
+
+  if (delta.state?.current === "complete") {
+    const filename = delta.filename || "";
+    setTabState(tabId, {
+      status: "done",
+      filepath: filename,
+      percent: 100,
+      speed: "",
+      eta: "",
+      error: "",
+    }).then(() => {
+      try { chrome.action.setBadgeText({ tabId, text: "✓" }); } catch {}
+    });
+    activeDownloads.delete(delta.id);
+    speedWindow.delete(delta.id);
+    return;
+  }
+
+  if (delta.state?.current === "interrupted") {
+    const err = delta.error?.current || "interrupted";
+    setTabState(tabId, {
+      status: "error",
+      error: `Download interrupted (${err}). Try again.`,
+    }).then(() => {
+      try { chrome.action.setBadgeText({ tabId, text: "!" }); } catch {}
+    });
+    activeDownloads.delete(delta.id);
+    speedWindow.delete(delta.id);
+    return;
+  }
+
+  if (delta.bytesReceived && delta.totalBytes) {
+    const received = delta.bytesReceived.current || delta.bytesReceived;
+    const total = delta.totalBytes.current || delta.totalBytes;
+    const percent = total > 0 ? (received / total) * 100 : 0;
+
+    // Estimate speed from a small rolling window.
+    const now = Date.now();
+    let win = speedWindow.get(delta.id) || [];
+    win.push({ t: now, bytes: received });
+    win = win.filter((p) => now - p.t < 3000);
+    speedWindow.set(delta.id, win);
+    let speed = "";
+    if (win.length >= 2) {
+      const first = win[0], last = win[win.length - 1];
+      const dt = (last.t - first.t) / 1000;
+      if (dt > 0.3) {
+        const bps = (last.bytes - first.bytes) / dt;
+        speed = bps >= 1048576 ? (bps / 1048576).toFixed(1) + " MiB/s" :
+                bps >= 1024 ? (bps / 1024).toFixed(0) + " KiB/s" : bps.toFixed(0) + " B/s";
+      }
+    }
+    let eta = "";
+    if (speed && /MiB/.test(speed)) {
+      const mibps = parseFloat(speed) * 1048576;
+      const remain = Math.max(0, total - received);
+      const secs = mibps > 0 ? Math.ceil(remain / mibps) : 0;
+      if (secs > 0) eta = `00:${String(secs).padStart(2, "0")}`;
+    }
+
+    setTabState(tabId, {
+      status: "downloading",
+      percent,
+      speed,
+      eta,
+      error: "",
+    }).then(() => {
+      if (percent >= 1) {
+        try { chrome.action.setBadgeText({ tabId, text: String(Math.round(percent)) }); } catch {}
+      }
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Message routing
+// ---------------------------------------------------------------------------
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
@@ -138,10 +477,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
     } else if (msg.type === "DOWNLOAD_START") {
       sendResponse({ ok: true });
-      startDownload(await activeTabId(), msg.tweetUrl).catch(() => {});
+      startDownload(tabId, msg.tweetUrl).catch((e) => {
+        dxvLog("startDownload threw:", e?.message || e);
+      });
 
     } else if (msg.type === "REVEAL") {
-      sendResponse(await revealInFinder(msg.filepath));
+      // Show the finished file in Finder via the downloads API.
+      if (msg.downloadId != null) {
+        try { chrome.downloads.show(msg.downloadId); sendResponse({ ok: true }); }
+        catch (e) { sendResponse({ ok: false, error: e?.message || "show failed" }); }
+      } else {
+        sendResponse({ ok: false, error: "No download id (download not finished)" });
+      }
 
     } else if (msg.type === "GET_SETTINGS") {
       const { settings } = await chrome.storage.local.get("settings");
@@ -155,154 +502,80 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse({ ok: false, error: "unknown message" });
     }
   })();
-  return true; // async sendResponse
+  return true;
 });
 
-// Send a one-shot `reveal` command to the host (separate process; it opens
-// Finder at the given filepath). Uses sendNativeMessage which spawns a fresh
-// host process per call — cheap enough (~100ms) for a button click.
-function revealInFinder(filepath) {
-  return new Promise((resolve) => {
-    try {
-      chrome.runtime.sendNativeMessage(
-        HOST_NAME,
-        { type: "reveal", filepath, requestId: crypto.randomUUID() },
-        (resp) => resolve(resp || { ok: false, error: "no response" })
-      );
-    } catch (e) {
-      resolve({ ok: false, error: e?.message || String(e) });
-    }
-  });
-}
+// ---------------------------------------------------------------------------
+// Main download flow
+// ---------------------------------------------------------------------------
 
 async function startDownload(tabId, tweetUrl) {
+  dxvLog("startDownload tab=", tabId, "url=", tweetUrl);
   if (!tweetUrl) {
     await setTabState(tabId, { status: "error", error: "No tweet URL" });
     return;
   }
-  // Guard against duplicate triggers (double-click, popup+content racing):
-  // an in-flight download owns this tab until it reaches a terminal state.
   const cur = await getTabState(tabId);
-  if (BUSY.has(cur.status)) {
-    return;
-  }
+  if (BUSY.has(cur.status)) return;
+
   const { settings } = await chrome.storage.local.get("settings");
   const opts = settings || DEFAULTS;
-  const requestId = crypto.randomUUID();
 
-  // Prepare cookies BEFORE connecting to the native host. If we awaited
-  // collectXCookies() *after* connectNative, the SW could be suspended
-  // during the await (no messages flowing yet), Chrome would close the
-  // port, host stdin would hit EOF, and the host would exit silently —
-  // producing the "Native host has exited" error. Doing this work first
-  // means postMessage can fire synchronously right after connectNative.
-  let cookiesText = "";
-  if (opts.useBrowserSession) {
-    try {
-      const cookies = await collectXCookies();
-      cookiesText = cookiesToNetscape(cookies);
-    } catch (e) {
-      // Non-fatal: download will proceed without cookies (public tweets
-      // still work); login-gated ones will fail with a clear error.
-      console.warn("collectXCookies failed:", e);
-    }
+  const m = tweetUrl.match(/\/status\/(\d+)/);
+  if (!m) {
+    await setTabState(tabId, { status: "error", error: "Not a tweet URL: " + tweetUrl });
+    try { chrome.action.setBadgeText({ tabId, text: "!" }); } catch {}
+    return;
   }
+  const tweetId = m[1];
+  const requestId = crypto.randomUUID();
 
   await setTabState(tabId, {
     requestId,
+    tweetUrl,
     status: "starting",
     percent: 0,
     speed: "",
     eta: "",
     filepath: "",
+    downloadId: null,
     error: "",
   });
-  try {
-    chrome.action.setBadgeText({ tabId, text: "…" });
-  } catch {}
+  try { chrome.action.setBadgeText({ tabId, text: "…" }); } catch {}
 
-  let port;
+  // 1. Auth + video URL lookup (v1.1 -> GraphQL).
+  let auth;
   try {
-    port = chrome.runtime.connectNative(HOST_NAME);
+    auth = await refreshAuth(tabId);
   } catch (e) {
-    await setTabState(tabId, {
-      status: "error",
-      error:
-        "Cannot connect to native host. Run host/install_host.sh <extension-id>. " +
-        (e?.message || ""),
-    });
+    auth = { headers: {} };
+  }
+  const found = await getVideoUrl(tweetId, auth);
+  if (!found.ok) {
+    await setTabState(tabId, { status: "error", error: found.error || "No video found" });
     try { chrome.action.setBadgeText({ tabId, text: "!" }); } catch {}
     return;
   }
 
-  // Track this tab's active port so the disconnect handler can tell whether
-  // THIS download is still the live one (a newer download may have replaced it).
-  activePorts.set(tabId, port);
+  // 2. Filename from the tweet metadata.
+  const filename = buildFilename(tweetId, found.tweet, opts.template);
 
-  const onMsg = (resp) => {
-    if (!resp || (resp.requestId && resp.requestId !== requestId)) return;
-    (async () => {
-      if (resp.type === "progress") {
-        await setTabState(tabId, {
-          status: "downloading",
-          percent: resp.percent,
-          speed: resp.speed || "",
-          eta: resp.eta || "",
-          // surface retry/diagnostic messages from the host as the toast detail
-          ...(resp.message ? { error: resp.message } : {}),
-        });
-      } else if (resp.type === "complete") {
-        const ok = resp.exitCode === 0;
-        await setTabState(tabId, {
-          status: ok ? "done" : "error",
-          filepath: resp.filepath || "",
-          error: ok ? "" : (resp.message || ("yt-dlp exit " + resp.exitCode)),
-        });
-        try { chrome.action.setBadgeText({ tabId, text: ok ? "✓" : "!" }); } catch {}
-        cleanupPort();
-      } else if (resp.type === "error") {
-        await setTabState(tabId, { status: "error", error: resp.message || "" });
-        try { chrome.action.setBadgeText({ tabId, text: "!" }); } catch {}
-        cleanupPort();
-      }
-    })();
-  };
-  port.onMessage.addListener(onMsg);
-  port.onDisconnect.addListener(() => {
-    // chrome.runtime.lastError is only valid synchronously inside the listener;
-    // capture it BEFORE any await.
-    const reason = chrome.runtime.lastError?.message || "native host disconnected";
-    (async () => {
-      // Only act if this port is still the active one for the tab (a newer
-      // download may have already replaced it).
-      if (activePorts.get(tabId) !== port) return;
-      const st = await getTabState(tabId);
-      if (!["done", "error"].includes(st.status)) {
-        await setTabState(tabId, { status: "error", error: reason });
-        try { chrome.action.setBadgeText({ tabId, text: "!" }); } catch {}
-      }
-      activePorts.delete(tabId);
-    })();
-  });
-
-  function cleanupPort() {
-    if (activePorts.get(tabId) === port) activePorts.delete(tabId);
-    try { port.disconnect(); } catch {}
+  // 3. Download the CDN MP4 via the browser download manager.
+  const dl = await downloadFile(found.videoUrl, filename, opts.outdir);
+  if (!dl.ok) {
+    await setTabState(tabId, {
+      status: "error",
+      error: "Download failed: " + (dl.error || "unknown"),
+    });
+    try { chrome.action.setBadgeText({ tabId, text: "!" }); } catch {}
+    return;
   }
+  activeDownloads.set(dl.downloadId, { tabId, requestId });
+  await setTabState(tabId, { downloadId: dl.downloadId, status: "downloading" });
+  dxvLog("download started id=", dl.downloadId, "url=", found.videoUrl.slice(0, 100));
 
-  // Fire the request synchronously right after connectNative — no awaits
-  // between port creation and postMessage, so the SW can't be suspended
-  // in the gap and the host receives its request immediately.
-  port.postMessage({
-    requestId,
-    url: tweetUrl,
-    options: {
-      outdir: opts.outdir,
-      template: opts.template,
-      cookiesText,
-      writeInfoJson: opts.writeInfoJson,
-      format: opts.format,
-      mergeFormat: opts.mergeFormat,
-    },
-  });
+  // 4. Optional .info.json sidecar (best-effort, non-blocking).
+  if (opts.writeInfoJson && found.tweet) {
+    saveInfoJson(found.tweet, filename, opts.outdir).catch(() => {});
+  }
 }

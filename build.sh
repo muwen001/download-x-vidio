@@ -3,7 +3,7 @@
 # extension into dist/ for distribution / "Load unpacked" alternatives.
 #
 # Usage:
-#   ./build.sh           # lint + icons + zip
+#   ./build.sh           # lint + icons + zip + unit tests
 #   ./build.sh --no-lint # skip lint step (faster, for repeat zips)
 set -euo pipefail
 
@@ -22,11 +22,7 @@ fail() { red "FAIL: $*"; exit 1; }
 # ---------- 1. Lint ----------
 if [[ "$DO_LINT" == "1" ]]; then
   bold "==> Lint"
-  bash -n host/*.sh        && green "  shell syntax ok"   || fail "shell syntax"
-  python3 -m py_compile host/run_host.py && green "  py compile ok"  || fail "py compile"
-  for j in extension/manifest.json host/com.dl.xvideo.json.template; do
-    python3 -m json.tool "$j" >/dev/null && green "  json ok: $j" || fail "json: $j"
-  done
+  python3 -m json.tool extension/manifest.json >/dev/null && green "  json ok: manifest.json" || fail "json: manifest.json"
   for f in extension/*.js; do
     node --check "$f" >/dev/null && green "  js ok: $f" || fail "js: $f"
   done
@@ -54,21 +50,15 @@ mkdir -p dist
     -x 'icons/make_icons.py' -x '*.pyc' -x '__pycache__/*' )
 green "  wrote $EXT_ZIP"
 
-# Also ship the host as a separate zip (the native installer + scripts).
-HOST_ZIP="dist/${NAME}-host-${VERSION}.zip"
-( cd host && zip -qrX "$ROOT/$HOST_ZIP" . -x '*.pyc' -x '__pycache__/*' )
-green "  wrote $HOST_ZIP"
-
-# ---------- 4. Host selftest (no network) ----------
-bold "==> Host selftest"
-if "$ROOT/host/test_host.sh" --selftest >/tmp/dxv_selftest.log 2>&1; then
-  green "  host selftest passed"
+# ---------- 4. Unit tests (pure functions, no network) ----------
+bold "==> Unit tests"
+if node test/unit.test.mjs >/tmp/dxv_unit.log 2>&1; then
+  green "  unit tests passed"
 else
-  cat /tmp/dxv_selftest.log
-  fail "host selftest (see log above)"
+  cat /tmp/dxv_unit.log
+  fail "unit tests (see log above)"
 fi
 
 bold "==> Done"
 echo "  version : $VERSION"
 echo "  extension: $EXT_ZIP"
-echo "  host     : $HOST_ZIP"

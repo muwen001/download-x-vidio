@@ -53,7 +53,7 @@ function render(s) {
     state.textContent = "✓ Saved";
     det.textContent = s.filepath || "";
     dl.disabled = !s.hasVideo;
-    reveal.hidden = !s.filepath;
+    reveal.hidden = !s.downloadId && !s.filepath;
   } else if (s.status === "error") {
     prog.hidden = true;
     state.textContent = "✗ Error";
@@ -70,37 +70,53 @@ function render(s) {
 }
 
 el("#download").addEventListener("click", async () => {
-  const s = await chrome.runtime.sendMessage({ type: "GET_STATE", tabId });
-  if (s?.tweetUrl) chrome.runtime.sendMessage({ type: "DOWNLOAD_START", tweetUrl: s.tweetUrl });
+  try {
+    const s = await chrome.runtime.sendMessage({ type: "GET_STATE", tabId }).catch(() => {});
+    if (s?.tweetUrl) chrome.runtime.sendMessage({ type: "DOWNLOAD_START", tweetUrl: s.tweetUrl }).catch(() => {});
+  } catch {}
 });
 
 el("#reveal").addEventListener("click", async () => {
-  const s = await chrome.runtime.sendMessage({ type: "GET_STATE", tabId });
-  if (s?.filepath) {
-    const r = await chrome.runtime.sendMessage({ type: "REVEAL", filepath: s.filepath });
-    if (!r?.ok) {
-      const det = el("#detail");
-      det.textContent = "Could not reveal: " + (r?.error || "unknown");
+  try {
+    const s = await chrome.runtime.sendMessage({ type: "GET_STATE", tabId }).catch(() => {});
+    if (s?.downloadId != null) {
+      const r = await chrome.runtime.sendMessage({ type: "REVEAL", downloadId: s.downloadId }).catch(() => {});
+      if (!r?.ok) {
+        const det = el("#detail");
+        det.textContent = "Could not reveal: " + (r?.error || "unknown");
+      }
     }
-  }
+  } catch {}
 });
 
-chrome.runtime.onMessage.addListener((m) => {
-  if (m?.type === "STATE" && (m.tabId == null || m.tabId === tabId)) render(m.state);
-});
+try {
+  chrome.runtime.onMessage.addListener((m) => {
+    if (m?.type === "STATE" && (m.tabId == null || m.tabId === tabId)) render(m.state);
+  });
+} catch {}
 
+// Poll as a fallback for STATE pushes; pause while the popup is hidden to
+// avoid unnecessary work, and resume (forcing a refresh) when shown again.
+let pollTimer = null;
+function startPolling() {
+  if (!pollTimer) pollTimer = setInterval(refresh, 5000);
+}
+function stopPolling() {
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+}
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") refresh();
+  if (document.visibilityState === "visible") { refresh(); startPolling(); }
+  else { stopPolling(); }
 });
 
 async function loadSettings() {
-  const s = (await chrome.runtime.sendMessage({ type: "GET_SETTINGS" })) || {};
-  el("#outdir").value = s.outdir || "";
-  el("#template").value = s.template || "";
-  el("#session").checked = !!s.useBrowserSession;
-  el("#infojson").checked = !!s.writeInfoJson;
-  el("#format").value = s.format || "";
-  el("#mergeFormat").value = s.mergeFormat || "mp4";
+  try {
+    const s = (await chrome.runtime.sendMessage({ type: "GET_SETTINGS" }).catch(() => {})) || {};
+    el("#outdir").value = s.outdir || "";
+    el("#template").value = s.template || "";
+    el("#session").checked = !!s.useBrowserSession;
+    el("#infojson").checked = !!s.writeInfoJson;
+  } catch {}
 }
 
 el("#save").addEventListener("click", async () => {
@@ -109,10 +125,10 @@ el("#save").addEventListener("click", async () => {
     template: el("#template").value.trim(),
     useBrowserSession: el("#session").checked,
     writeInfoJson: el("#infojson").checked,
-    format: el("#format").value.trim(),
-    mergeFormat: el("#mergeFormat").value,
   };
-  await chrome.runtime.sendMessage({ type: "SAVE_SETTINGS", settings });
+  try {
+    await chrome.runtime.sendMessage({ type: "SAVE_SETTINGS", settings }).catch(() => {});
+  } catch {}
   const b = el("#save");
   b.textContent = "Saved ✓";
   setTimeout(() => (b.textContent = "Save settings"), 1200);
@@ -120,4 +136,4 @@ el("#save").addEventListener("click", async () => {
 
 loadSettings();
 refresh();
-setInterval(refresh, 5000);
+startPolling();

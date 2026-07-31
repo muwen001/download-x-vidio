@@ -22,14 +22,10 @@
       <label>Filename template (no extension) <input id="template" placeholder="%(uploader)s_%(id)s" /></label>
       <label class="row"><input type="checkbox" id="session" /> Use browser session (auto-extract x.com cookies)</label>
       <label class="row"><input type="checkbox" id="infojson" /> Save .info.json metadata</label>
-      <label>Format selection <input id="format" placeholder="bv*+ba/b" /></label>
-      <label>Merge format
-        <select id="mergeFormat"><option>mp4</option><option>mkv</option></select>
-      </label>
       <button id="save" class="btn-save">Save settings</button>
     </details>
     <p class="footer">
-      Backend: <code>yt-dlp</code> via native host. Run <code>host/install_host.sh &lt;id&gt;</code> once.
+      Pure client-side: uses your X browser session — no install, no external tools.
     </p>
     <script src="popup.js"></script>
   </body>

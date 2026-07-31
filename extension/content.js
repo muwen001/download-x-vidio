@@ -8,6 +8,9 @@
   let lastHasVideo = null;
   let toast;
   let toastTimer = null;  // auto-hide timer for done/error states
+  let isOrphaned = false;
+  let scanInterval = null;
+  let obs = null;
 
   function clearToastTimer() {
     if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
@@ -19,6 +22,43 @@
       if (toast) toast.hidden = true;
       toastTimer = null;
     }, delay);
+  }
+
+  function isContextValid() {
+    return typeof chrome !== "undefined" && !!chrome.runtime?.id;
+  }
+
+  function cleanupOrphanScript() {
+    if (isOrphaned) return;
+    isOrphaned = true;
+    clearToastTimer();
+    if (scanInterval) { clearInterval(scanInterval); scanInterval = null; }
+    if (obs) { obs.disconnect(); obs = null; }
+    window.removeEventListener("popstate", scheduleScan);
+    window.removeEventListener("dxv:urlchange", scheduleScan);
+  }
+
+  function safeSendMessage(msg) {
+    if (isOrphaned || !isContextValid()) {
+      cleanupOrphanScript();
+      return Promise.resolve(null);
+    }
+    try {
+      const p = chrome.runtime.sendMessage(msg);
+      if (p && typeof p.catch === "function") {
+        return p.catch((err) => {
+          if (err?.message?.includes("Extension context invalidated")) {
+            cleanupOrphanScript();
+          }
+        });
+      }
+      return Promise.resolve(null);
+    } catch (e) {
+      if (e?.message?.includes("Extension context invalidated")) {
+        cleanupOrphanScript();
+      }
+      return Promise.resolve(null);
+    }
   }
 
   // ---- Toast (single floating card for progress / done / error) ----
@@ -78,6 +118,21 @@
     }
   }
 
+  function resetButton(btn) {
+    btn.textContent = "⬇";
+    btn.classList.remove("dxv-busy", "dxv-done", "dxv-error");
+    btn.dataset.busy = "0";
+  }
+
+  function clearBtnTimers(btn) {
+    for (const k of ["pendingTimer", "resetTimer"]) {
+      if (btn.dataset[k]) {
+        clearTimeout(Number(btn.dataset[k]));
+        delete btn.dataset[k];
+      }
+    }
+  }
+
   function makeButton(tweetUrl) {
     const wrap = document.createElement("div");
     wrap.className = "dxv-tweet-btn-wrap";
@@ -94,25 +149,41 @@
       btn.dataset.busy = "1";
       btn.classList.add("dxv-busy");
       btn.textContent = "⏳";
-      chrome.runtime
-        .sendMessage({ type: "DOWNLOAD_START", tweetUrl })
-        .catch(() => {});
+      safeSendMessage({ type: "DOWNLOAD_START", tweetUrl });
+      // Fallback: if no STATE arrives for this tweet (e.g. another download
+      // already owns this tab and the request is dropped), reset the button
+      // so it doesn't stay stuck at ⏳. Cleared by renderState when real
+      // state for this tweet arrives.
+      btn.dataset.pendingTimer = String(setTimeout(() => {
+        delete btn.dataset.pendingTimer;
+        if (btn.dataset.busy === "1" &&
+            !btn.classList.contains("dxv-done") &&
+            !btn.classList.contains("dxv-error")) {
+          resetButton(btn);
+        }
+      }, 2500));
     });
     wrap.appendChild(btn);
     return wrap;
   }
 
   function injectTweetButtons() {
-    const articles = document.querySelectorAll('article[data-testid="tweet"], article');
+    // Broad `article` is robust to X markup changes; findTweetUrl + the
+    // video check below filter out non-tweet / non-video articles.
+    const articles = document.querySelectorAll('article');
     articles.forEach((article) => {
-      if (article.dataset.dxv) return;
+      // "1" = fully processed (button injected). Articles without a video
+      // yet get "novideo" so a later scan can pick them up once the video
+      // element appears (lazy timelines / guest walls), without the button
+      // ever being injected twice.
+      if (article.dataset.dxv === "1") return;
       // Only inject on tweets with a /status/<id> permalink AND a video.
       const url = findTweetUrl(article);
       if (!url) return;
       const hasVideo = !!article.querySelector("video");
       if (!hasVideo) {
-        // Not a video tweet — mark processed so we don't keep re-scanning.
-        article.dataset.dxv = "1";
+        // Not a video tweet (yet) — mark processed so we don't keep re-scanning.
+        article.dataset.dxv = "novideo";
         return;
       }
       const bar = findActionBar(article);
@@ -127,8 +198,13 @@
     s = s || {};
     // Update the per-tweet button matching this state's tweetUrl.
     if (s.tweetUrl) {
-      const btn = document.querySelector(`.dxv-tweet-btn[data-url="${CSS.escape(s.tweetUrl)}"]`);
+      const escapedUrl = (typeof CSS !== "undefined" && CSS.escape) ? CSS.escape(s.tweetUrl) : s.tweetUrl.replace(/(["\\])/g, '\\$1');
+      const btn = document.querySelector(`.dxv-tweet-btn[data-url="${escapedUrl}"]`);
       if (btn) {
+        // Clear any pending self-reset (from the click handler) and any prior
+        // done/error auto-reset before applying the new state, so a stale
+        // timer can't flip the button back to ⬇ mid-download.
+        clearBtnTimers(btn);
         if (s.status === "starting") {
           btn.textContent = "⏳"; btn.classList.add("dxv-busy");
           btn.dataset.busy = "1";
@@ -140,25 +216,26 @@
         } else if (s.status === "done") {
           btn.textContent = "✓"; btn.classList.remove("dxv-busy");
           btn.classList.add("dxv-done"); btn.dataset.busy = "0";
-          setTimeout(() => {
+          btn.dataset.resetTimer = String(setTimeout(() => {
+            delete btn.dataset.resetTimer;
             btn.classList.remove("dxv-done");
             btn.textContent = "⬇";
-          }, 8000);
+          }, 8000));
         } else if (s.status === "error") {
           btn.textContent = "!"; btn.classList.remove("dxv-busy");
           btn.classList.add("dxv-error"); btn.dataset.busy = "0";
-          setTimeout(() => {
+          btn.dataset.resetTimer = String(setTimeout(() => {
+            delete btn.dataset.resetTimer;
             btn.classList.remove("dxv-error");
             btn.textContent = "⬇";
-          }, 8000);
+          }, 8000));
         } else if (["ready", "idle"].includes(s.status)) {
-          btn.textContent = "⬇"; btn.classList.remove("dxv-busy", "dxv-done", "dxv-error");
-          btn.dataset.busy = "0";
+          resetButton(btn);
         }
       }
     }
     // Update the toast. Auto-hide policy:
-    //   starting/downloading: never auto-hide (progress must stay visible)
+    //   starting/downloading: never auto-hide (in-flight)
     //   done: hide after 8s (gives time to click "Show in Finder")
     //   error: hide after 5s
     //   ready/idle: hide immediately
@@ -175,7 +252,7 @@
     } else if (s.status === "done") {
       setToast(
         `✓ Saved: ${shortPath(s.filepath)} ` +
-          `<button class="dxv-reveal" data-path="${encodeURIComponent(s.filepath || "")}">Show in Finder</button>`
+          `<button class="dxv-reveal" data-id="${encodeURIComponent(s.downloadId || "")}">Show in Finder</button>`
       );
       scheduleToastHide(8000);
     } else if (s.status === "error") {
@@ -193,9 +270,9 @@
     const t = e.target;
     if (!t || !t.classList) return;
     if (t.classList.contains("dxv-reveal")) {
-      const path = decodeURIComponent(t.dataset.path || "");
-      if (path) {
-        chrome.runtime.sendMessage({ type: "REVEAL", filepath: path }).catch(() => {});
+      const id = decodeURIComponent(t.dataset.id || "");
+      if (id !== "") {
+        safeSendMessage({ type: "REVEAL", downloadId: Number(id) });
         hideToast();  // user got their action, dismiss the toast
       }
     } else if (t.classList.contains("dxv-close")) {
@@ -203,10 +280,14 @@
     }
   });
 
-  chrome.runtime.onMessage.addListener((msg) => {
-    if (msg?.type !== "STATE") return;
-    renderState(msg.state);
-  });
+  if (isContextValid()) {
+    try {
+      chrome.runtime.onMessage.addListener((msg) => {
+        if (msg?.type !== "STATE") return;
+        renderState(msg.state);
+      });
+    } catch {}
+  }
 
   // ---- Report video status to background (for popup + badge) ----
   function reportVideoStatus() {
@@ -214,9 +295,7 @@
     if (has !== lastHasVideo || location.href !== lastUrl) {
       lastHasVideo = has;
       lastUrl = location.href;
-      chrome.runtime
-        .sendMessage({ type: "VIDEO_STATUS", hasVideo: has, tweetUrl: location.href })
-        .catch(() => {});
+      safeSendMessage({ type: "VIDEO_STATUS", hasVideo: has, tweetUrl: location.href });
     }
   }
 
@@ -226,7 +305,7 @@
   const SCAN_MIN_INTERVAL = 300; // ms
 
   function scheduleScan() {
-    if (pending) return;
+    if (isOrphaned || pending) return;
     pending = true;
     const wait = Math.max(0, SCAN_MIN_INTERVAL - (performance.now() - lastScan));
     setTimeout(() => {
@@ -237,6 +316,10 @@
   }
 
   function scan() {
+    if (isOrphaned || !isContextValid()) {
+      cleanupOrphanScript();
+      return;
+    }
     injectTweetButtons();
     reportVideoStatus();
   }
@@ -252,8 +335,8 @@
   });
   window.addEventListener("popstate", scheduleScan);
   window.addEventListener("dxv:urlchange", scheduleScan);
-  const obs = new MutationObserver(scheduleScan);
+  obs = new MutationObserver(scheduleScan);
   obs.observe(document.documentElement, { childList: true, subtree: true });
-  setInterval(scan, 2500);
+  scanInterval = setInterval(scan, 2500);
   scan();
 })();
